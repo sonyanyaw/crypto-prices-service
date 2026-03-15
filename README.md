@@ -1,93 +1,268 @@
 # Crypto Prices Service
 
+Асинхронный backend-сервис для получения, хранения и предоставления цен криптовалют (BTC, ETH).
 
+Сервис периодически получает цены с API Deribit, сохраняет их в PostgreSQL, кеширует последние значения в Redis и предоставляет REST API для доступа к данным.
 
-## Getting started
+---
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+# Архитектура
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- **Celery Beat** - планировщик задач
+- **Celery Worker** - фоновая обработка получения цен
+- **PostgreSQL** - хранение данных
+- **Redis** - кеш последних цен
+- **FastAPI** - REST API
 
-## Add your files
+---
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+# Design decisions
+
+### Использование Celery
+
+Celery используется для периодического получения цен с биржи Deribit.  
+Celery Beat запускает задачу каждую минуту, а Celery Worker выполняет HTTP-запросы к API и сохраняет данные в базу.
+
+Это позволяет отделить фоновые задачи от API и обеспечивает масштабируемость.
+
+### Использование Redis
+
+Redis используется для кеширования последней цены валюты.  
+Это позволяет уменьшить нагрузку на PostgreSQL при частых запросах к endpoint получения последней цены.
+
+API сначала проверяет наличие данных в Redis, и только при отсутствии обращается к базе данных.
+
+### Использование PostgreSQL
+
+PostgreSQL используется как основная база данных для хранения исторических данных цен.
+
+Выбран из-за:
+- надежности
+- хорошей интеграции с SQLAlchemy
+
+### Асинхронная архитектура
+
+FastAPI и SQLAlchemy используются в асинхронном режиме, что позволяет эффективно обрабатывать большое количество запросов.
+
+Для HTTP-клиента используется aiohttp.
+
+### Разделение на слои
+
+Приложение разделено на несколько слоев:
+
+- **Clients** — взаимодействие с внешними API
+- **Repositories** — работа с базой данных
+- **Services** — бизнес-логика
+- **API routes** — HTTP endpoints
+
+Это упрощает тестирование и поддержку кода.
+
+---
+
+# Используемые технологии
+
+- Python 3.12
+- FastAPI
+- SQLAlchemy (async)
+- PostgreSQL
+- Redis
+- Celery
+- Docker
+- aiohttp
+- Pydantic
+
+---
+
+# Функциональность
+
+- получение цен BTC и ETH
+- асинхронная работа с БД
+- кеширование последних цен в Redis
+- периодическое обновление цен через Celery
+- REST API для получения данных
+- Docker-окружение
+
+---
+
+# API Endpoints
+
+## Получить все цены для тикера
+
+GET /prices/all?ticker=btc_usd
+
+Пример ответа:
+
+```json
+[
+  {
+    "id": 1,
+    "ticker": "BTC_USD",
+    "price": "70761.31",
+    "time": 1773526235
+  },
+  {
+    "id": 3,
+    "ticker": "BTC_USD",
+    "price": "70758.48",
+    "time": 1773527170
+  },
+  {
+    "id": 5,
+    "ticker": "BTC_USD",
+    "price": "70733.88",
+    "time": 1773528771
+  }
+]
+```
+
+## Получить последнюю цену
+
+GET /prices/latest?ticker=BTC_USD
+
+Пример ответа:
+
+```json
+{
+  "id": 5,
+  "ticker": "BTC_USD",
+  "price": "70733.88",
+  "time": 1773528771
+}
+```
+
+## Получить цены за период
+
+GET /prices/filtered_by_date?ticker=BTC_USD&from_ts=1773528170&to_ts=1773528840
+
+```json
+[
+  {
+    "id": 5,
+    "ticker": "BTC_USD",
+    "price": "70733.88",
+    "time": 1773528771
+  },
+  {
+    "id": 7,
+    "ticker": "BTC_USD",
+    "price": "70733.04",
+    "time": 1773528780
+  },
+  {
+    "id": 9,
+    "ticker": "BTC_USD",
+    "price": "70728.27",
+    "time": 1773528840
+  }
+]
+```
+
+---
+
+# Тестирование
+
+Проект содержит unit-тесты для основных компонентов приложения.
+
+Покрыты тестами:
+- сервисный слой (`PriceService`)
+- репозиторий (`PriceRepository`)
+- работа с Redis cache
+- работа с базой данных через SQLAlchemy
+
+Используемые инструменты:
+
+- pytest
+- pytest-asyncio
+- unittest.mock
+
+## Запуск тестов
+
+Если проект запущен через Docker:
+
+```bash
+docker compose run --rm app pytest tests/ -v
+```
+
+Локальный запуск:
+
+```bash
+pytest tests/ -v
+```
+
+## Структура тестов
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/sonyanyaw/crypto-prices-service.git
-git branch -M main
-git push -uf origin main
+tests/
+├── test_price_service.py
+└── test_price_repository.py
 ```
 
-## Integrate with your tools
+## Что тестируется
 
-* [Set up project integrations](https://gitlab.com/sonyanyaw/crypto-prices-service/-/settings/integrations)
+**PriceService**
+- получение всех цен
+- получение последней цены
+- получение цены из Redis cache
+- fallback к базе данных
+- получение цен за диапазон времени
 
-## Collaborate with your team
+**PriceRepository**
+- получение последней цены
+- получение всех цен по тикеру
+- получение цен по диапазону времени
+- сохранение цен в БД
+- кэширование цен в Redis
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+---
 
-## Test and Deploy
+# Установка и запуск
 
-Use the built-in continuous integration in GitLab.
+## 1. Клонировать репозиторий
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+```bash
+git clone https://gitlab.com/sonyanyaw/crypto-prices-service.git
+cd crypto-prices-service
+```
 
-***
+## 2. Создать .env
 
-# Editing this README
+```env
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/crypto_prices_db
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+DERIBIT_URL=https://test.deribit.com/api/v2/public/get_index_price
 
-## Suggestions for a good README
+REDIS_BROKER_URL=redis://redis:6379/0
+REDIS_BACKEND_URL=redis://redis:6379/1
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+POSTGRES_USER=postgres
+POSTGRES_HOST=db
+POSTGRES_PASSWORD=postgres
+POSTGRES_DB=crypto_prices_db
+```
 
-## Name
-Choose a self-explaining name for your project.
+## 3. Запустить Docker
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+```bash
+docker-compose up --build
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+---
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+# Запускаемые сервисы
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+Контейнеры:
+- app — FastAPI
+- db — PostgreSQL
+- redis — Redis
+- celery_worker — Celery worker
+- celery_beat — Celery scheduler
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+---
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+# Как работает обновление цен
+1. Celery Beat запускает задачу каждую минуту
+2. Celery Worker получает цены с Deribit API
+3. Цены сохраняются в PostgreSQL
+4. Последние цены кешируются в Redis
+5. API сначала проверяет Redis, затем PostgreSQL
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
