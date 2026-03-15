@@ -11,3 +11,7 @@ aiohttp
 
 redis
 celery
+
+pytest
+pytest-asyncio
+pytest-cov
