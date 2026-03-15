@@ -1,7 +1,8 @@
+import json
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.price_repository import PriceRepository
-
+from app.db.redis import redis_client
 
 class PriceService:
     """
@@ -21,7 +22,7 @@ class PriceService:
         :param ticker: Код тикера (например, 'BTC', 'ETH').
         :return: Список всех записей цен для тикера.
         """
-        return await self.repository.get_all_by_ticker(ticker)
+        return await self.repository.get_all_by_ticker(ticker.upper())
 
     async def get_latest_price(self, ticker: str):
         """
@@ -29,7 +30,37 @@ class PriceService:
         :param ticker: Код тикера (например, 'BTC', 'ETH').
         :return: Запись последней цены для тикера или None, если не найдено.
         """
-        return await self.repository.get_latest(ticker)
+        ticker = ticker.upper()
+
+        cached = await redis_client.get(f"latest:{ticker}")
+
+        if cached:
+            data = json.loads(cached)
+
+            return {
+                "id": data["id"],
+                "ticker": data["ticker"],
+                "price": data["price"],
+                "time": data["time"],
+                "source": "redis"
+            }
+
+        result = await self.repository.get_latest(ticker)
+
+        if result:
+            await redis_client.set(
+                f"latest:{ticker}",
+                result.price,
+                ex=60
+            )
+
+            return {
+                "ticker": ticker,
+                "price": result.price,
+                "source": "db"
+            }
+
+        return None
 
     async def get_price_by_date(self, ticker: str, from_ts: int, to_ts: int):
         """
@@ -39,5 +70,5 @@ class PriceService:
         :param to_ts: Конечное время (в формате UNIX timestamp).
         :return: Список записей цен в указанном диапазоне времени.
         """
-        return await self.repository.get_by_date(ticker, from_ts, to_ts)
+        return await self.repository.get_by_date(ticker.upper(), from_ts, to_ts)
     
